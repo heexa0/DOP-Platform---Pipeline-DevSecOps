@@ -1,7 +1,7 @@
 # Build : docker build -f reporting-service/Dockerfile -t dop/reporting-service .   (depuis la racine)
 
 # ---------- Étape 1 : compilation ----------
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.10.2-eclipse-temurin-27 AS build
 WORKDIR /build
 COPY . .
 RUN mvn -B -pl reporting-service -am package -DskipTests
