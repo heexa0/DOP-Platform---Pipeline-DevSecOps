@@ -1,0 +1,147 @@
+name: DOP Platform - Release (build, scan, SBOM, signature, provenance)
+
+# Chaine d'approvisionnement logicielle (supply chain) : sur main, chaque service est
+# construit UNE fois, publie dans GHCR, scanne par digest, puis :
+#   - SBOM CycloneDX genere et attache a l'image (attestation)
+#   - image signee avec Cosign (keyless, identite OIDC du workflow : aucune cle a garder)
+#   - provenance de build (SLSA) attestee
+# Une image non signee est refusee par cd-staging.yml : "pas de signature = pas de deploiement".
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  TRIVY_VERSION: '0.71.0'
+
+jobs:
+  images:
+    name: Image ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write        # publier dans GHCR
+      id-token: write        # signature keyless (OIDC) + provenance
+      attestations: write    # attestation de provenance GitHub
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: api-gateway,            context: '.',               file: api-gateway/Dockerfile }
+          - { name: auth-service,           context: '.',               file: auth-service/Dockerfile }
+          - { name: assujettis-service,     context: '.',               file: assujettis-service/Dockerfile }
+          - { name: declaration-service,    context: '.',               file: declaration-service/Dockerfile }
+          - { name: document-service,       context: '.',               file: document-service/Dockerfile }
+          - { name: workflow-service,       context: '.',               file: workflow-service/Dockerfile }
+          - { name: reconciliation-service, context: '.',               file: reconciliation-service/Dockerfile }
+          - { name: notification-service,   context: '.',               file: notification-service/Dockerfile }
+          - { name: audit-service,          context: '.',               file: audit-service/Dockerfile }
+          - { name: reporting-service,      context: '.',               file: reporting-service/Dockerfile }
+          - { name: scoring-service,        context: scoring-service,   file: scoring-service/Dockerfile }
+          - { name: frontend,               context: frontend,          file: frontend/Dockerfile }
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Nom d'image (minuscules obligatoires pour GHCR)
+        id: img
+        run: echo "ref=${REGISTRY}/${GITHUB_REPOSITORY,,}/${{ matrix.name }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tags (sha complet immuable + semver si tag)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.img.outputs.ref }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=semver,pattern={{version}}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false   # la provenance est attestee plus bas, de facon verifiable
+          sbom: false         # le SBOM est genere par Trivy puis attache comme attestation
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Install Trivy (version epinglee + checksum)
+        run: |
+          VER="${TRIVY_VERSION}"
+          BASE="https://github.com/aquasecurity/trivy/releases/download/v${VER}"
+          curl -fsSLO "${BASE}/trivy_${VER}_Linux-64bit.tar.gz"
+          curl -fsSLO "${BASE}/trivy_${VER}_checksums.txt"
+          sha256sum --ignore-missing -c "trivy_${VER}_checksums.txt"
+          sudo tar -xzf "trivy_${VER}_Linux-64bit.tar.gz" -C /usr/local/bin trivy
+
+      # Porte de securite sur l'image publiee, par digest : si elle echoue, l'image
+      # existe dans le registre mais n'est JAMAIS signee, donc jamais deployable.
+      - name: Gate Trivy (CRITICAL) sur le digest publie
+        env:
+          IMAGE: ${{ steps.img.outputs.ref }}@${{ steps.build.outputs.digest }}
+        run: trivy image "$IMAGE" --ignore-unfixed --scanners vuln --severity CRITICAL --exit-code 1 --skip-version-check
+
+      - name: SBOM CycloneDX
+        env:
+          IMAGE: ${{ steps.img.outputs.ref }}@${{ steps.build.outputs.digest }}
+        run: trivy image "$IMAGE" --format cyclonedx --output "sbom-${{ matrix.name }}.cdx.json" --skip-version-check
+
+      - uses: sigstore/cosign-installer@v3
+
+      - name: Signer l'image (Cosign keyless)
+        env:
+          IMAGE: ${{ steps.img.outputs.ref }}@${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE"
+
+      - name: Attacher le SBOM signe a l'image
+        env:
+          IMAGE: ${{ steps.img.outputs.ref }}@${{ steps.build.outputs.digest }}
+        run: cosign attest --yes --type cyclonedx --predicate "sbom-${{ matrix.name }}.cdx.json" "$IMAGE"
+
+      - name: Attestation de provenance SLSA
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.img.outputs.ref }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom-${{ matrix.name }}
+          path: sbom-${{ matrix.name }}.cdx.json
+          retention-days: 30
+
+      - name: Resume
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### ${{ matrix.name }}"
+            echo "- digest : \`${DIGEST}\`"
+            echo "- signe (cosign keyless), SBOM CycloneDX attache, provenance SLSA attestee"
+            echo "- verifier : \`cosign verify ${{ steps.img.outputs.ref }}@${DIGEST} --certificate-identity-regexp '...release-supply-chain.yml@.*' --certificate-oidc-issuer https://token.actions.githubusercontent.com\`"
+          } >> "$GITHUB_STEP_SUMMARY"

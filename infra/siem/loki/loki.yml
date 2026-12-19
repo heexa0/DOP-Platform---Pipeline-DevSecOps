@@ -1,0 +1,50 @@
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki/data
+  storage:
+    filesystem:
+      chunks_directory: /loki/data/chunks
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: '2024-01-01'
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  retention_period: 168h        # 7 jours en demo ; 90 jours ou plus en production (conformite)
+  allow_structured_metadata: true
+
+compactor:
+  working_directory: /loki/data/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+# Moteur de regles de detection : les alertes LogQL partent vers Alertmanager.
+ruler:
+  alertmanager_url: http://alertmanager:9093
+  enable_api: true
+  rule_path: /tmp/loki-rules
+  storage:
+    type: local
+    local:
+      directory: /loki/rules    # auth desactivee => tenant "fake" => /loki/rules/fake/*.yml
+  ring:
+    kvstore:
+      store: inmemory
+
+analytics:
+  reporting_enabled: false

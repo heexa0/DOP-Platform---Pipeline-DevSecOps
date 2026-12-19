@@ -1,0 +1,107 @@
+name: DOP Platform - CD staging (verifier la signature, deployer, tester)
+
+# Deploiement continu : declenche par une release reussie sur main.
+#   1. cosign verify : seules les images signees par release-supply-chain.yml sont acceptees
+#   2. deploiement de la stack a partir des images du registre (aucun build local)
+#   3. smoke test post-deploiement
+# L'environnement GitHub "staging" peut exiger une approbation manuelle (Settings > Environments).
+# Ici le staging est ephemere (runner). Pour un vrai serveur : remplacer l'etape 2 par un
+# `docker compose ... up` distant via SSH (secrets STAGING_HOST / STAGING_SSH_KEY).
+
+on:
+  workflow_run:
+    workflows: ['DOP Platform - Release (build, scan, SBOM, signature, provenance)']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag d image (sha complet ou semver)'
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: cd-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Verify, deploy, smoke test
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: staging
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determiner le tag et le prefixe d'image
+        env:
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          echo "TAG=${INPUT_TAG:-$RUN_SHA}" >> "$GITHUB_ENV"
+          echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: sigstore/cosign-installer@v3
+
+      - name: Verifier la signature de CHAQUE image (refus si non signee)
+        run: |
+          services="api-gateway auth-service assujettis-service declaration-service document-service workflow-service reconciliation-service notification-service audit-service reporting-service scoring-service frontend"
+          for s in $services; do
+            echo "::group::cosign verify $s"
+            cosign verify "${IMAGE_PREFIX}/${s}:${TAG}" \
+              --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/release-supply-chain\.yml@.*" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            echo "OK $s : signature valide"
+            echo "::endgroup::"
+          done
+
+      - name: Verifier l'attestation SBOM (api-gateway en exemple)
+        run: |
+          cosign verify-attestation "${IMAGE_PREFIX}/api-gateway:${TAG}" --type cyclonedx \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/release-supply-chain\.yml@.*" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          echo "OK : SBOM CycloneDX signe present"
+
+      - name: Preparer l'environnement (secrets jetables)
+        run: |
+          cp .env.example .env
+          sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 32)|" .env
+          sed -i "s|^MFA_ENCRYPTION_KEY=.*|MFA_ENCRYPTION_KEY=$(openssl rand -base64 32)|" .env
+
+      - name: Deployer depuis le registre (aucun build)
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.release.yml pull
+          docker compose -f docker-compose.yml -f docker-compose.release.yml up -d --no-build --wait --wait-timeout 600
+          docker compose ps
+
+      - name: Smoke test post-deploiement
+        run: ./scripts/smoke-test.sh http://localhost:8080
+
+      - name: Rapport de deploiement
+        if: always()
+        run: |
+          {
+            echo "## Deploiement staging"
+            echo "- tag : \`${TAG}\`"
+            echo "- signatures verifiees : oui (sinon le job aurait echoue avant le deploiement)"
+            echo "- resultat : ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logs en cas d'echec
+        if: failure()
+        run: docker compose logs --no-color | tail -n 300
+
+      - name: Arreter la stack
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.release.yml down -v

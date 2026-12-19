@@ -1,0 +1,45 @@
+# Regles de detection (SIEM-lite). Chaque regle est rattachee a une technique MITRE ATT&CK.
+groups:
+  - name: dop-security
+    interval: 30s
+    rules:
+      - alert: BruteForceLogin
+        expr: |
+          sum(count_over_time({service="auth-service"} |= "SECURITY_EVENT" |= "type=LOGIN_FAILURE" [1m])) > 5
+        labels:
+          severity: high
+          mitre: T1110 (Brute Force)
+        annotations:
+          summary: "Plus de 5 echecs de connexion en 1 minute"
+          description: "Possible attaque par force brute sur /auth/login. Verifier le rate limiting de la gateway."
+
+      - alert: CredentialStuffing
+        expr: |
+          count(
+            sum by (subject) (
+              count_over_time({service="auth-service"} |= "type=LOGIN_FAILURE" | regexp `subject=(?P<subject>\w+)` [5m])
+            )
+          ) > 10
+        labels:
+          severity: critical
+          mitre: T1110.004 (Credential Stuffing)
+        annotations:
+          summary: "Echecs de connexion sur plus de 10 comptes distincts en 5 minutes"
+
+      - alert: ErrorSpike
+        expr: |
+          sum by (service) (count_over_time({level="ERROR"} [5m])) > 20
+        labels:
+          severity: medium
+          mitre: T1499 (Endpoint Denial of Service)
+        annotations:
+          summary: "Pic d'erreurs applicatives sur {{ $labels.service }}"
+
+      - alert: MassRegistration
+        expr: |
+          sum(count_over_time({service="auth-service"} |= "type=REGISTER" [1m])) > 10
+        labels:
+          severity: medium
+          mitre: T1136 (Create Account)
+        annotations:
+          summary: "Plus de 10 inscriptions en 1 minute (creation de comptes automatisee ?)"

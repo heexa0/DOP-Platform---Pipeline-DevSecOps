@@ -1,0 +1,23 @@
+name: DOP Platform - Dependency Review
+
+# Sur chaque PR : bloque l'ajout d'une dependance vulnerable (HIGH+) ou sous licence interdite
+# AVANT la fusion (shift-left : on n'attend pas le scan nocturne).
+
+on:
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          deny-licenses: GPL-3.0-only, AGPL-3.0-only
+          comment-summary-in-pr: never

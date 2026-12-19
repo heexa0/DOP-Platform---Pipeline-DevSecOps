@@ -1,0 +1,129 @@
+# Observabilite securite (SIEM-lite) : logs JSON de tous les conteneurs -> Alloy -> Loki -> regles de detection
+# -> Alertmanager, visualisation dans Grafana.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.siem.yml up -d --build
+#   Grafana : http://localhost:3001  (127.0.0.1 uniquement, admin / GRAFANA_ADMIN_PASSWORD)
+#
+# Attention : Alloy monte le socket Docker en lecture seule pour decouvrir les conteneurs.
+# C'est acceptable pour une demo ; en production on utiliserait un agent de noeud (DaemonSet).
+services:
+  # Logs JSON (format ECS) pour tous les services Java : natif Spring Boot 3.4+, aucune dependance.
+  api-gateway:
+    environment:
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  auth-service:
+    environment:
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  assujettis-service:
+    environment:
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  declaration-service:
+    environment:
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  document-service:
+    environment:
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  workflow-service:
+    environment:
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  reconciliation-service:
+    environment:
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  notification-service:
+    environment:
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  audit-service:
+    environment:
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  reporting-service:
+    environment:
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+
+  loki:
+    image: grafana/loki:3.4.2
+    container_name: dop-loki
+    command: ['-config.file=/etc/loki/loki.yml']
+    user: '10001:10001'
+    volumes:
+      - ./infra/siem/loki/loki.yml:/etc/loki/loki.yml:ro
+      - ./infra/siem/loki/rules:/loki/rules:ro
+      - loki-data:/loki/data
+    networks: [dop-net]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://localhost:3100/ready || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    container_name: dop-alertmanager
+    command: ['--config.file=/etc/alertmanager/alertmanager.yml']
+    volumes:
+      - ./infra/siem/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    networks: [dop-net]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://localhost:9093/-/ready || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  alloy:
+    image: grafana/alloy:v1.8.1
+    container_name: dop-alloy
+    command: ['run', '--storage.path=/var/lib/alloy/data', '/etc/alloy/config.alloy']
+    # Lecture du socket Docker : necessite le groupe docker de l'hote (ajuster le GID si besoin).
+    user: root
+    volumes:
+      - ./infra/siem/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [dop-net]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    depends_on:
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'bash -c "exec 3<>/dev/tcp/127.0.0.1/12345" || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    container_name: dop-grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD manquant (voir .env.example)}"
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+    volumes:
+      - ./infra/siem/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/siem/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks: [dop-net]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    ports:
+      - '127.0.0.1:3001:3000'
+    depends_on:
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://localhost:3000/api/health || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+volumes:
+  loki-data:
+  grafana-data:

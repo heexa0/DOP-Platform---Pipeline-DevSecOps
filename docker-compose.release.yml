@@ -1,0 +1,40 @@
+# Surcharge de deploiement : memes services que docker-compose.yml, mais les images viennent du
+# registre (signees et verifiees par cd-staging.yml) au lieu d'etre construites localement.
+#   IMAGE_PREFIX=ghcr.io/<org>/<repo> TAG=<sha complet> docker compose -f docker-compose.yml -f docker-compose.release.yml up -d --no-build
+services:
+  api-gateway:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/api-gateway:${TAG:?TAG manquant}"
+    pull_policy: always
+  auth-service:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/auth-service:${TAG:?TAG manquant}"
+    pull_policy: always
+  assujettis-service:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/assujettis-service:${TAG:?TAG manquant}"
+    pull_policy: always
+  declaration-service:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/declaration-service:${TAG:?TAG manquant}"
+    pull_policy: always
+  document-service:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/document-service:${TAG:?TAG manquant}"
+    pull_policy: always
+  workflow-service:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/workflow-service:${TAG:?TAG manquant}"
+    pull_policy: always
+  reconciliation-service:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/reconciliation-service:${TAG:?TAG manquant}"
+    pull_policy: always
+  notification-service:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/notification-service:${TAG:?TAG manquant}"
+    pull_policy: always
+  audit-service:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/audit-service:${TAG:?TAG manquant}"
+    pull_policy: always
+  reporting-service:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/reporting-service:${TAG:?TAG manquant}"
+    pull_policy: always
+  scoring-service:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/scoring-service:${TAG:?TAG manquant}"
+    pull_policy: always
+  frontend:
+    image: "${IMAGE_PREFIX:?IMAGE_PREFIX manquant}/frontend:${TAG:?TAG manquant}"
+    pull_policy: always

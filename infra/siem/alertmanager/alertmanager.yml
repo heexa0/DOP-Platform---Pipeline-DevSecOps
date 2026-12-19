@@ -1,0 +1,11 @@
+route:
+  receiver: soc-console
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+
+receivers:
+  # Les alertes sont visibles dans l'UI Alertmanager (port interne 9093) et dans Grafana.
+  # Pour Slack/Teams/mail : ajouter slack_configs / webhook_configs ici (secret via fichier, jamais en clair).
+  - name: soc-console

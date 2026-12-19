@@ -1,0 +1,51 @@
+name: DOP Platform - Semgrep (SAST OWASP Top 10)
+
+# Regles communautaires OWASP Top 10 / Java / secrets / Dockerfile. Bloquant sur severite ERROR.
+# Rapport SARIF conserve en artefact. Aucun compte Semgrep requis (regles publiques).
+
+on:
+  push:
+    branches: [main, develop, 'feature/**', 'fix/**']
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semgrep-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semgrep:
+    name: Semgrep
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Installer Semgrep (version epinglee)
+        run: pip install --no-cache-dir 'semgrep==1.119.0'
+
+      - name: Scan
+        run: |
+          mkdir -p reports/semgrep
+          semgrep scan \
+            --config p/owasp-top-ten --config p/java --config p/spring \
+            --config p/typescript --config p/python --config p/dockerfile --config p/secrets \
+            --exclude node_modules --exclude target --exclude 'src/test' \
+            --sarif --output reports/semgrep/semgrep.sarif \
+            --error --severity ERROR \
+            --metrics off
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: semgrep-report
+          path: reports/semgrep
+          if-no-files-found: ignore
+          retention-days: 14
