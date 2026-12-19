@@ -7,7 +7,7 @@ COPY . .
 RUN mvn -B -pl reconciliation-service -am package -DskipTests
 
 # ---------- Étape 2 : image finale ----------
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 RUN useradd --system --uid 10001 app
 WORKDIR /app
 COPY --from=build /build/reconciliation-service/target/reconciliation-service-*.jar app.jar
