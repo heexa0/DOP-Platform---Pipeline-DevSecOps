@@ -22,7 +22,7 @@ EMAIL="smoke-$(date +%s)@example.com"; PASS="Smoke-Test-123!"
 c=$(code -X POST "$BASE/auth/register" -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL\",\"password\":\"$PASS\"}")
 [ "$c" = 200 ] || [ "$c" = 201 ] && ok "register ($c)" || ko "register ($c)"
 TOKEN=$(curl -s -X POST "$BASE/auth/login" -H 'Content-Type: application/json' \
-  -d "{\"email\":\"$EMAIL\",\"password\":\"$PASS\"}" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("accessToken",""))' 2>/dev/null)
+  -d "{\"email\":\"$EMAIL\",\"password\":\"$PASS\"}" | sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p')
 [ -n "$TOKEN" ] && ok "login : JWT recu" || ko "login : pas de JWT"
 
 # 3. Securite : sans jeton 401, avec jeton accepte (declaration-service valide le JWT d'auth-service)

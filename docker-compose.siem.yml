@@ -43,7 +43,7 @@ services:
     image: grafana/loki:3.4.2
     container_name: dop-loki
     command: ['-config.file=/etc/loki/loki.yml']
-    user: '10001:10001'
+    user: '0:0'
     volumes:
       - ./infra/siem/loki/loki.yml:/etc/loki/loki.yml:ro
       - ./infra/siem/loki/rules:/loki/rules:ro
@@ -78,24 +78,19 @@ services:
   alloy:
     image: grafana/alloy:v1.8.1
     container_name: dop-alloy
-    command: ['run', '--storage.path=/var/lib/alloy/data', '/etc/alloy/config.alloy']
-    # Lecture du socket Docker : necessite le groupe docker de l'hote (ajuster le GID si besoin).
+    command: [ 'run', '--storage.path=/tmp/alloy', '/etc/alloy/config.alloy' ]
     user: root
     volumes:
       - ./infra/siem/alloy/config.alloy:/etc/alloy/config.alloy:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks: [dop-net]
+    networks: [ dop-net ]
     restart: unless-stopped
-    cap_drop: [ALL]
-    security_opt: ['no-new-privileges:true']
+    cap_drop: [ ALL ]
+    cap_add: [ DAC_OVERRIDE ]
+    security_opt: [ 'no-new-privileges:true' ]
     depends_on:
       loki:
         condition: service_healthy
-    healthcheck:
-      test: ['CMD-SHELL', 'bash -c "exec 3<>/dev/tcp/127.0.0.1/12345" || exit 1']
-      interval: 15s
-      timeout: 5s
-      retries: 10
 
   grafana:
     image: grafana/grafana:11.6.0
