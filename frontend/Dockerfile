@@ -1,5 +1,5 @@
 # Étape 1 : build des fichiers statiques avec Node
-FROM node:22-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 # On copie d'abord les manifestes : la couche npm ci reste en cache tant que les dépendances ne changent pas.
 COPY package.json package-lock.json ./
