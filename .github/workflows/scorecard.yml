@@ -4,16 +4,15 @@ name: DOP Platform - OpenSSF Scorecard
 # A afficher en soutenance : un score chiffre et objectif sur la posture du projet.
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
   schedule:
     - cron: '0 5 * * 2'
-  workflow_dispatch:
 
 permissions: read-all
 
 jobs:
   scorecard:
+    if: vars.ENABLE_SCORECARD != 'false' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -35,3 +34,4 @@ jobs:
           name: scorecard-sarif
           path: scorecard.sarif
           retention-days: 14
+          overwrite: true

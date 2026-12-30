@@ -1,0 +1,134 @@
+name: DOP Platform - DevSecOps Pipeline
+on:
+  push:
+    branches: [main, develop, 'feature/**', 'fix/**']
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dop-pipeline-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+  frontend:
+    uses: ./.github/workflows/frontend.yml
+  secrets_scan:
+    uses: ./.github/workflows/secrets-scan.yml
+  sast:
+    uses: ./.github/workflows/sast-semgrep.yml
+  sca:
+    uses: ./.github/workflows/security-sca.yml
+  iac:
+    uses: ./.github/workflows/iac-scan.yml
+  compliance:
+    uses: ./.github/workflows/compliance.yml
+
+  # Optional services must be explicitly activated; fork PRs receive no secrets.
+  sonar:
+    if: vars.ENABLE_SONAR == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))
+    uses: ./.github/workflows/sonar.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+  nvd:
+    if: vars.ENABLE_NVD == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))
+    uses: ./.github/workflows/owasp-dependency-check.yml
+    secrets:
+      NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+  codeql:
+    if: (github.event.repository.private == false && vars.ENABLE_CODEQL != 'false') || vars.ENABLE_CODEQL == 'true'
+    uses: ./.github/workflows/codeql.yml
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+  dependency_review:
+    if: github.event_name == 'pull_request' && vars.ENABLE_DEPENDENCY_REVIEW == 'true'
+    uses: ./.github/workflows/dependency-review.yml
+
+  shift_left_gate:
+    name: Shift-left quality and security gate
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [ci, frontend, secrets_scan, sast, sca, iac, compliance, sonar, nvd, codeql, dependency_review]
+    steps:
+      - name: Ensure all required controls passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ["RESULTS"])
+          optional = {"sonar", "nvd", "codeql", "dependency_review"}
+          failed = []
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("## Shift-left gate\n| Control | Result |\n|---|---|\n")
+              for job, data in results.items():
+                  result = data["result"]
+                  f.write(f"| {job} | {result} |\n")
+                  if result != "success" and not (job in optional and result == "skipped"):
+                      failed.append(job)
+          if failed:
+              raise SystemExit("Blocked: " + ", ".join(failed))
+          PY
+
+  integration:
+    name: Container gate, DAST and SIEM
+    needs: shift_left_gate
+    uses: ./.github/workflows/dast.yml
+
+  release:
+    name: Signed release candidates
+    needs: integration
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-supply-chain.yml
+
+  staging:
+    name: Verify and deploy staging
+    needs: release
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    uses: ./.github/workflows/cd-staging.yml
+
+  final_gate:
+    name: DevSecOps gate
+    if: always()
+    needs: [shift_left_gate, integration, release, staging]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish pipeline status
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          RELEASE_REQUIRED: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ["RESULTS"])
+          required = {"shift_left_gate", "integration"}
+          if os.environ["RELEASE_REQUIRED"] == "true":
+              required.update({"release", "staging"})
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("## DOP DevSecOps - final gate\n| Stage | Result |\n|---|---|\n")
+              for name, data in results.items():
+                  f.write(f"| {name} | {data['result']} |\n")
+          failed = [name for name in required if results[name]["result"] != "success"]
+          if failed:
+              raise SystemExit("Pipeline blocked: " + ", ".join(failed))
+          PY

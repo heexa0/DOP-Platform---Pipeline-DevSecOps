@@ -1,18 +1,14 @@
 name: DOP Platform - SonarCloud
 
 on:
-  push:
-    branches: [main, develop, 'feature/**', 'fix/**']
-  pull_request:
-    branches: [main, develop]
+  workflow_call:
+    secrets:
+      SONAR_TOKEN:
+        required: false
 
 permissions:
   contents: read
   pull-requests: read
-
-concurrency:
-  group: sonar-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   sonar:
@@ -34,7 +30,7 @@ jobs:
           cache: maven
 
       - name: Cache Sonar packages
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.sonar/cache
           key: ${{ runner.os }}-sonar
@@ -42,7 +38,13 @@ jobs:
       - name: Build, test and analyze
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: >
-          mvn --batch-mode --no-transfer-progress verify
-          org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
-          -Dsonar.qualitygate.wait=true
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          : "${SONAR_TOKEN:?Configurer SONAR_TOKEN}"
+          : "${SONAR_ORGANIZATION:?Configurer SONAR_ORGANIZATION}"
+          : "${SONAR_PROJECT_KEY:?Configurer SONAR_PROJECT_KEY}"
+          mvn --batch-mode --no-transfer-progress verify \
+            org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+            -Dsonar.organization="$SONAR_ORGANIZATION" -Dsonar.projectKey="$SONAR_PROJECT_KEY" \
+            -Dsonar.qualitygate.wait=true

@@ -6,7 +6,7 @@ BASE="${1:-http://localhost:8080}"
 fail=0
 ok()  { echo "OK   - $1"; }
 ko()  { echo "FAIL - $1"; fail=1; }
-code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+code() { curl -s --max-time 15 -o /dev/null -w '%{http_code}' "$@"; }
 
 # 1. La gateway route vers les services (sante via StripPrefix)
 c=$(code "$BASE/assujettis/actuator/health"); [ "$c" = 200 ] && ok "gateway -> assujettis-service (health 200)" || ko "gateway -> assujettis health ($c)"
@@ -18,10 +18,10 @@ c=$(code "$FRONT/api/assujettis/actuator/health"); [ "$c" = 200 ] && ok "fronten
 c=$(code "$FRONT/une-route-spa"); [ "$c" = 200 ] && ok "routage SPA (index.html en repli)" || ko "repli SPA ($c)"
 
 # 2. Inscription + connexion (auth-service)
-EMAIL="smoke-$(date +%s)@example.com"; PASS="Smoke-Test-123!"
+EMAIL="smoke-$(date +%s)-$RANDOM@example.com"; PASS="Smoke-Test-123!"
 c=$(code -X POST "$BASE/auth/register" -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL\",\"password\":\"$PASS\"}")
 [ "$c" = 200 ] || [ "$c" = 201 ] && ok "register ($c)" || ko "register ($c)"
-TOKEN=$(curl -s -X POST "$BASE/auth/login" -H 'Content-Type: application/json' \
+TOKEN=$(curl -s --max-time 15 -X POST "$BASE/auth/login" -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASS\"}" | sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p')
 [ -n "$TOKEN" ] && ok "login : JWT recu" || ko "login : pas de JWT"
 
@@ -36,12 +36,12 @@ c=$(code -X POST "$BASE/auth/mfa/setup" -H "Authorization: Bearer $TOKEN"); [ "$
 
 # 4. Seule la gateway est exposee : les services internes ne repondent pas depuis l'hote
 for port in 8081 8082 8083; do
-  c=$(code -m 2 "http://localhost:$port/actuator/health" || true)
+  c=$(code --max-time 2 "http://localhost:$port/actuator/health" || true)
   [ "$c" = 000 ] && ok "port $port non expose" || ko "port $port accessible depuis l'hote ($c)"
 done
 
 # 5. Rate limiting : une rafale doit produire au moins un HTTP 429
-codes=$(curl -s -o /dev/null -w '%{http_code}\n' --parallel --parallel-max 60 "$BASE/assujettis/actuator/health?n=[1-400]" | sort | uniq -c | tr '\n' ' ')
+codes=$(curl -s --max-time 30 -o /dev/null -w '%{http_code}\n' --parallel --parallel-max 60 "$BASE/assujettis/actuator/health?n=[1-400]" | sort | uniq -c | tr '\n' ' ')
 echo "INFO - repartition des codes sur la rafale : $codes"
 n429=$(echo "$codes" | grep -o '[0-9]* 429' | cut -d' ' -f1)
 n429=${n429:-0}

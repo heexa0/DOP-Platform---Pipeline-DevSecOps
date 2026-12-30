@@ -4,17 +4,10 @@ name: DOP Platform - IaC Scan
 # et workflows GitHub Actions analyses sans execution.
 
 on:
-  push:
-    branches: [main, develop, 'feature/**', 'fix/**']
-  pull_request:
-    branches: [main, develop]
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: iac-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   trivy-config:
@@ -23,29 +16,17 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Trivy
-        run: |
-          VER=0.71.0
-          BASE="https://github.com/aquasecurity/trivy/releases/download/v${VER}"
-          curl -fsSLO "${BASE}/trivy_${VER}_Linux-64bit.tar.gz"
-          curl -fsSLO "${BASE}/trivy_${VER}_checksums.txt"
-          sha256sum --ignore-missing -c "trivy_${VER}_checksums.txt"
-          sudo tar -xzf "trivy_${VER}_Linux-64bit.tar.gz" -C /usr/local/bin trivy
-          trivy --version
-
-      - name: Cache Trivy DB
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/trivy
-          key: trivy-db-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: trivy-db-${{ runner.os }}-
+        run: bash scripts/install-trivy.sh
 
       - name: Rapport complet (non bloquant)
         run: |
           mkdir -p reports
           trivy config . --skip-dirs node_modules,target,.git --skip-version-check \
-            --format table --output reports/trivy-config.txt || true
+            --format table --output reports/trivy-config.txt
           cat reports/trivy-config.txt
 
       - name: Porte bloquante (HIGH, CRITICAL)
@@ -59,6 +40,7 @@ jobs:
           name: iac-trivy-config
           path: reports/
           retention-days: 14
+          overwrite: true
 
   workflow-lint:
     name: Lint des workflows (actionlint)
@@ -66,11 +48,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - name: actionlint 1.7.7
+        with:
+          persist-credentials: false
+      - name: actionlint 1.7.12
         run: |
-          VER=1.7.7
+          VER=1.7.12
           curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v${VER}/actionlint_${VER}_linux_amd64.tar.gz"
           curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v${VER}/actionlint_${VER}_checksums.txt"
-          sha256sum --ignore-missing -c "actionlint_${VER}_checksums.txt"
+          grep -E "[[:space:]]\*?actionlint_${VER}_linux_amd64.tar.gz$" "actionlint_${VER}_checksums.txt" > selected.sha256
+          sha256sum -c selected.sha256
           tar -xzf "actionlint_${VER}_linux_amd64.tar.gz" actionlint
           ./actionlint -color -ignore 'SC2086' -ignore 'SC2046' -ignore 'SC2013'

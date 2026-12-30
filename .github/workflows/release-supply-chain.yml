@@ -1,34 +1,27 @@
 name: DOP Platform - Release (build, scan, SBOM, signature, provenance)
 
 # Chaine d'approvisionnement logicielle (supply chain) : sur main, chaque service est
-# construit UNE fois, publie dans GHCR, scanne par digest, puis :
+# reconstruit apres la validation CI, publie dans GHCR et scanne par digest, puis :
 #   - SBOM CycloneDX genere et attache a l'image (attestation)
 #   - image signee avec Cosign (keyless, identite OIDC du workflow : aucune cle a garder)
-#   - provenance de build (SLSA) attestee
+#   - provenance BuildKit + attestation GitHub (depot compatible)
 # Une image non signee est refusee par cd-staging.yml : "pas de signature = pas de deploiement".
 
 on:
-  push:
-    branches: [main]
-    tags: ['v*.*.*']
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
 env:
   REGISTRY: ghcr.io
-  TRIVY_VERSION: '0.71.0'
 
 jobs:
   images:
     name: Image ${{ matrix.name }}
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write        # publier dans GHCR
@@ -36,6 +29,7 @@ jobs:
       attestations: write    # attestation de provenance GitHub
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         include:
           - { name: api-gateway,            context: '.',               file: api-gateway/Dockerfile }
@@ -53,6 +47,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Nom d'image (minuscules obligatoires pour GHCR)
         id: img
@@ -66,14 +62,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Tags (sha complet immuable + semver si tag)
+      - name: Tag de traçabilité (SHA du commit; déploiement par digest)
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: ${{ steps.img.outputs.ref }}
           tags: |
             type=sha,format=long,prefix=
-            type=semver,pattern={{version}}
+
 
       - name: Build and push
         id: build
@@ -82,28 +78,25 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           push: true
+          pull: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          provenance: false   # la provenance est attestee plus bas, de facon verifiable
+          provenance: mode=min # provenance BuildKit, incluse dans le manifeste image
           sbom: false         # le SBOM est genere par Trivy puis attache comme attestation
           cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=min,scope=${{ matrix.name }}
 
-      - name: Install Trivy (version epinglee + checksum)
-        run: |
-          VER="${TRIVY_VERSION}"
-          BASE="https://github.com/aquasecurity/trivy/releases/download/v${VER}"
-          curl -fsSLO "${BASE}/trivy_${VER}_Linux-64bit.tar.gz"
-          curl -fsSLO "${BASE}/trivy_${VER}_checksums.txt"
-          sha256sum --ignore-missing -c "trivy_${VER}_checksums.txt"
-          sudo tar -xzf "trivy_${VER}_Linux-64bit.tar.gz" -C /usr/local/bin trivy
+      - name: Install Trivy
+        run: bash scripts/install-trivy.sh
 
-      # Porte de securite sur l'image publiee, par digest : si elle echoue, l'image
-      # existe dans le registre mais n'est JAMAIS signee, donc jamais deployable.
-      - name: Gate Trivy (CRITICAL) sur le digest publie
+      - name: Scan the published digest and enforce vulnerability gate
         env:
           IMAGE: ${{ steps.img.outputs.ref }}@${{ steps.build.outputs.digest }}
-        run: trivy image "$IMAGE" --ignore-unfixed --scanners vuln --severity CRITICAL --exit-code 1 --skip-version-check
+        run: |
+          mkdir -p reports
+          trivy image "$IMAGE" --scanners vuln --timeout 10m --format json \
+            --output "reports/image-${{ matrix.name }}.json" --skip-version-check --exit-code 0
+          python3 scripts/trivy-gate.py "reports/image-${{ matrix.name }}.json"
 
       - name: SBOM CycloneDX
         env:
@@ -122,8 +115,9 @@ jobs:
           IMAGE: ${{ steps.img.outputs.ref }}@${{ steps.build.outputs.digest }}
         run: cosign attest --yes --type cyclonedx --predicate "sbom-${{ matrix.name }}.cdx.json" "$IMAGE"
 
-      - name: Attestation de provenance SLSA
-        uses: actions/attest-build-provenance@v2
+      - name: GitHub artifact provenance (where supported)
+        if: github.event.repository.private == false || vars.ENABLE_GITHUB_ATTESTATIONS == 'true'
+        uses: actions/attest-build-provenance@v3
         with:
           subject-name: ${{ steps.img.outputs.ref }}
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -134,14 +128,37 @@ jobs:
           name: sbom-${{ matrix.name }}
           path: sbom-${{ matrix.name }}.cdx.json
           retention-days: 30
+          overwrite: true
 
-      - name: Resume
+      - name: Emit immutable release record
         env:
+          IMAGE: ${{ steps.img.outputs.ref }}
           DIGEST: ${{ steps.build.outputs.digest }}
+          SERVICE: ${{ matrix.name }}
         run: |
-          {
-            echo "### ${{ matrix.name }}"
-            echo "- digest : \`${DIGEST}\`"
-            echo "- signe (cosign keyless), SBOM CycloneDX attache, provenance SLSA attestee"
-            echo "- verifier : \`cosign verify ${{ steps.img.outputs.ref }}@${DIGEST} --certificate-identity-regexp '...release-supply-chain.yml@.*' --certificate-oidc-issuer https://token.actions.githubusercontent.com\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p digests
+          python3 - <<'PY'
+          import json, os
+          record = {k.lower(): os.environ[k] for k in ("IMAGE", "DIGEST", "SERVICE", "GITHUB_SHA")}
+          with open("digests/" + record["service"] + ".json", "w") as f:
+              json.dump(record, f)
+          PY
+          echo "### $SERVICE - $DIGEST (scan, signature, SBOM OK)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-digest-${{ matrix.name }}
+          path: digests/${{ matrix.name }}.json
+          if-no-files-found: error
+          retention-days: 7
+        # Allow safe reruns of the same job without name conflicts.
+          overwrite: true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: release-scan-${{ matrix.name }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: true

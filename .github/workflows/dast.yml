@@ -1,110 +1,92 @@
-name: DOP Platform - DAST, Infra & Smoke
-
-# Etapes "DAST" et "Infra Scanning" du pipeline OWASP : la stack docker compose est
-# demarree dans le runner, verifiee (smoke test, ports, rate limiting) puis attaquee
-# par OWASP ZAP via la gateway.
-
+name: DOP Platform - Container security, DAST and SIEM
 on:
-  push:
-    branches: [main, develop, 'feature/**', 'fix/**']
-  pull_request:
-    branches: [main, develop]
-  schedule:
-    - cron: '0 4 * * 1'
-
+  workflow_call:
 permissions:
   contents: read
-
-concurrency:
-  group: dast-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   dast:
-    name: Compose up, smoke test, infra check, ZAP
+    name: Build, image gate, integration, ZAP, SIEM
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-
+    timeout-minutes: 75
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.siem.yml
+      COMPOSE_PARALLEL_LIMIT: '2'
     steps:
       - uses: actions/checkout@v7
-
-      - name: Preparer l'environnement (.env de test, valeurs jetables)
-        run: |
-          cp .env.example .env
-          # Secret JWT aleatoire pour la CI : jamais la valeur de dev du depot.
-          sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 32)|" .env
-          sed -i "s|^MFA_ENCRYPTION_KEY=.*|MFA_ENCRYPTION_KEY=$(openssl rand -base64 32)|" .env
-
-      - name: Demarrer la stack (build des images + attente des healthchecks)
-        run: docker compose up -d --build --wait --wait-timeout 600
-
-      - name: Etat des conteneurs
-        run: docker compose ps
-
-      # ---- Infra scanning : configuration d'execution ----
-      - name: Infra - seuls la gateway et le frontend publient un port
-        run: |
-          exposed=$(docker ps --format '{{.Names}} {{.Ports}}' | grep -- '->' | grep -vE '^dop-(gateway|frontend) ' || true)
-          if [ -n "$exposed" ]; then echo "::error::Ports exposes non autorises :"; echo "$exposed"; exit 1; fi
-          echo "OK : seuls dop-gateway et dop-frontend publient un port"
-
-      - name: Infra - aucun conteneur applicatif ne tourne en root
-        run: |
-          bad=0
-          for c in $(docker ps --format '{{.Names}}' | grep -v '^dop-redis$'); do
-            u=$(docker inspect -f '{{.Config.User}}' "$c")
-            if [ -z "$u" ] || [ "$u" = "0" ] || [ "$u" = "root" ]; then echo "::error::$c tourne en root"; bad=1; fi
-          done
-          exit $bad
-
-      - name: Infra - Docker Bench for Security (rapport)
-        continue-on-error: true
-        run: |
-          git clone --depth 1 --branch v1.6.0 https://github.com/docker/docker-bench-security.git /tmp/dbs
-          (cd /tmp/dbs && sudo ./docker-bench-security.sh -c container_runtime,docker_security_operations -l "$GITHUB_WORKSPACE/docker-bench.log") || true
-
-      # ---- Test d'integration ----
-      - name: Smoke test (routage, JWT, 401, ports, rate limiting)
-        run: ./scripts/smoke-test.sh http://localhost:8080
-
-      # ---- DAST ----
-      - name: Relever le rate limiting pour que ZAP ne soit pas bride
-        run: RATE_LIMIT_REPLENISH_RATE=2000 RATE_LIMIT_BURST_CAPACITY=4000 docker compose up -d --wait --wait-timeout 180 api-gateway
-
-      - name: OWASP ZAP baseline
-        uses: zaproxy/action-baseline@v0.15.0
         with:
-          target: 'http://localhost:8080'
-          rules_file_name: '.zap/rules.tsv'
-          cmd_options: '-a -I'
-          allow_issue_writing: false
-          artifact_name: zap-baseline-report
+          persist-credentials: false
 
-      - name: Diagnostic gateway (en cas d'echec)
-        if: failure()
+      - name: Prepare disposable credentials and validate Compose
         run: |
-          echo "--- en-tetes d'une requete via la gateway"
-          curl -si http://localhost:8080/assujettis/actuator/health | head -15
-          echo "--- logs gateway (hors migration de proprietes)"
-          docker logs dop-gateway 2>&1 | grep -vE '^\s+(Key|Line|Replacement)|^Property source' | grep -iE 'redis|rate|lettuce|error|warn|exception|profile' | tail -30 || true
-          echo "--- profils actifs"
-          docker exec dop-gateway printenv SPRING_PROFILES_ACTIVE SPRING_DATA_REDIS_HOST || true
+          bash scripts/ci-env.sh
+          docker compose config --quiet
+          docker version
+          docker compose version
 
-      - name: Logs des conteneurs
+      - name: Build the application images once for integration
+        run: docker compose build --pull
+
+      - name: Pull runtime infrastructure
+        run: docker compose pull --ignore-buildable
+
+      - name: Install Trivy
+        run: bash scripts/install-trivy.sh
+
+      - name: Scan the exact local application images and Redis
+        id: image_gate
+        continue-on-error: true # keep DAST/SIEM evidence; final step below fails the job
+        run: |
+          mkdir -p reports/images
+          # Scan each image once; one gate evaluates the preserved full JSON reports.
+          docker compose -f docker-compose.yml config --images | sort -u > reports/images/images.txt
+          while IFS= read -r image; do
+            name=$(echo "$image" | tr '/:' '--')
+            trivy image "$image" --image-src docker --scanners vuln --timeout 10m \
+              --skip-version-check --format json --output "reports/images/$name.json" --exit-code 0
+          done < reports/images/images.txt
+          python3 scripts/trivy-gate.py reports/images/*.json
+
+      - name: Start isolated application and SIEM
+        run: docker compose up -d --no-build --pull never --wait --wait-timeout 600
+
+      - name: Runtime policy - ports and non-root application processes
+        run: bash scripts/runtime-check.sh
+
+      - name: End-to-end smoke tests and security checks
+        run: bash scripts/smoke-test.sh http://localhost:8080
+
+      - name: SIEM detection test (local demo only)
+        run: bash scripts/siem-test.sh
+
+      - name: Passive DAST against the real frontend
+        run: bash scripts/zap-baseline.sh
+
+      - name: Enforce image gate (even if integration and SIEM passed)
         if: always()
-        run: docker compose logs --no-color > compose.log 2>&1 || true
+        env:
+          IMAGE_GATE: ${{ steps.image_gate.outcome }}
+        run: |
+          test "$IMAGE_GATE" = success || { echo "::error::Image scan failed or was not run; release blocked"; exit 1; }
 
-      - name: Publier les rapports
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          docker compose ps -a > reports/compose-ps.txt || true
+          docker compose logs --no-color > reports/compose.log 2>&1 || true
+
+      - name: Publish integration, security and monitoring evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: dast-infra-reports
-          path: |
-            compose.log
-            docker-bench.log
-          if-no-files-found: ignore
+          name: integration-security-evidence
+          path: reports/
+          if-no-files-found: warn
           retention-days: 14
+          overwrite: true
 
-      - name: Arreter la stack
+      - name: Tear down isolated environment
         if: always()
-        run: docker compose down -v
+        run: |
+          if test -f .env; then docker compose down -v --remove-orphans; fi
+          rm -f .env

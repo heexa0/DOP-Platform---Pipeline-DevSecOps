@@ -19,3 +19,7 @@ node_modules/
 credentials.json
 application-local.yml
 application-secrets.yml
+reports/
+release-digests/
+compose.staging.generated.yml*
+pytest-report.xml
