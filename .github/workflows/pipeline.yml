@@ -85,12 +85,14 @@ jobs:
   integration:
     name: Container gate, DAST and SIEM
     needs: shift_left_gate
+    # Optional skipped ancestors must not suppress a successful security gate.
+    if: ${{ !cancelled() && needs.shift_left_gate.result == 'success' }}
     uses: ./.github/workflows/dast.yml
 
   release:
     name: Signed release candidates
     needs: integration
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: ${{ !cancelled() && needs.integration.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     permissions:
       contents: read
       packages: write
@@ -101,6 +103,7 @@ jobs:
   staging:
     name: Verify and deploy staging
     needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     permissions:
       contents: read
       packages: read
