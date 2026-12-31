@@ -22,14 +22,28 @@ jobs:
         with:
           persist-credentials: false
 
+      # Retry transient registry failures only. Policy failures below remain blocking.
+      - name: Download Conftest image (retry transient registry failures)
+        run: |
+          for attempt in 1 2 3 4; do
+            if timeout 120s docker pull "$CONFTEST_IMAGE"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              sleep "$((attempt * 10))"
+            fi
+          done
+          echo "::error::Unable to download Conftest after 4 attempts"
+          exit 1
+
       - name: Politiques sur les Dockerfile
         run: |
-          docker run --rm -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" \
+          docker run --rm --pull=never -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" \
             test --policy infra/policies --namespace dockerfile --parser dockerfile $(git ls-files '*Dockerfile')
 
       - name: Politiques sur docker-compose.yml
         run: |
-          docker run --rm -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" \
+          docker run --rm --pull=never -v "$PWD:/project" -w /project "$CONFTEST_IMAGE" \
             test --policy infra/policies --namespace compose docker-compose.yml
 
       - name: Chaque module Maven possede au moins un test
