@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Install Trivy
@@ -24,7 +24,7 @@ jobs:
             --parallel 1 --timeout 15m --skip-version-check \
             --format json --output reports/trivy/fs.json --exit-code 0
           python3 scripts/trivy-gate.py reports/trivy/fs.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: trivy-fs-report

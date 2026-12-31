@@ -3,7 +3,7 @@ FROM node:22-alpine AS build
 WORKDIR /app
 # On copie d'abord les manifestes : la couche npm ci reste en cache tant que les dépendances ne changent pas.
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 COPY . .
 RUN npm run build
 
