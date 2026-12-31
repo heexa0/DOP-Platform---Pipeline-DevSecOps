@@ -4,17 +4,10 @@ name: DOP Platform - Semgrep (SAST OWASP Top 10)
 # Rapport SARIF conserve en artefact. Aucun compte Semgrep requis (regles publiques).
 
 on:
-  push:
-    branches: [main, develop, 'feature/**', 'fix/**']
-  pull_request:
-    branches: [main, develop]
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: semgrep-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   semgrep:
@@ -22,30 +15,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
 
       - name: Installer Semgrep (version epinglee)
-        run: pip install --no-cache-dir 'semgrep==1.119.0'
+        run: |
+          python -m pip install --no-cache-dir --only-binary=:all: 'setuptools==80.9.0' 'semgrep==1.190.0'
 
       - name: Scan
         run: |
           mkdir -p reports/semgrep
           semgrep scan \
-            --config p/owasp-top-ten --config p/java --config p/spring \
+            --config p/owasp-top-ten --config p/java --config p/javascript \
             --config p/typescript --config p/python --config p/dockerfile --config p/secrets \
             --exclude node_modules --exclude target --exclude 'src/test' \
             --sarif --output reports/semgrep/semgrep.sarif \
-            --error --severity ERROR \
+            --strict --error --severity ERROR \
             --metrics off
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: semgrep-report
           path: reports/semgrep
-          if-no-files-found: ignore
+          if-no-files-found: warn
           retention-days: 14
+          overwrite: true

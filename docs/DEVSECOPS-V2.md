@@ -1,5 +1,7 @@
 # DOP Platform - Pipeline DevSecOps v2
 
+> Document historique (avant orchestration). La version actuelle et les consignes de déploiement sont dans [ci-cd.md](ci-cd.md).
+
 ## 1. Diagnostic honnête de l'existant
 
 **Ce qui est déjà solide** (à ne pas minimiser en soutenance) : 9 étapes alignées sur le schéma OWASP

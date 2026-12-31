@@ -7,4 +7,4 @@
   - Peu de code de départ : un projet minimal tient en quelques fichiers, là où Angular impose CLI, modules/composants, injection de dépendances et RxJS dès le premier écran.
   - Typage de l'API : TypeScript permet de décrire les réponses des services (interfaces) et de détecter les erreurs de contrat à la compilation.
 - **Alternative écartée** : Angular. Framework complet et très structuré, mais plus lourd à prendre en main et à configurer pour une équipe de 5 sur un projet académique où le front reste simple.
-- **Conséquence** : le routage, l'authentification et la gestion d'état ne sont pas inclus ; ils seront ajoutés par des tickets dédiés (bibliothèques à choisir à ce moment-là). Le front est servi en production par nginx non-root (image `nginxinc/nginx-unprivileged`, port 8080).
+- **Conséquence** : le routage, l'authentification et la gestion d'état ne sont pas inclus ; ils seront ajoutés par des tickets dédiés (bibliothèques à choisir à ce moment-là). Le front est servi en production par nginx non-root (image `nginx/nginx-unprivileged`, port 8080).

@@ -17,6 +17,11 @@ discovery.relabel "containers" {
     source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
     target_label  = "service"
   }
+  rule {
+    source_labels = ["service"]
+    regex = "(api-gateway|auth-service|assujettis-service|declaration-service|document-service|workflow-service|reconciliation-service|notification-service|audit-service|reporting-service|scoring-service|frontend|redis)"
+    action = "keep"
+  }
 }
 
 loki.source.docker "containers" {
@@ -26,7 +31,7 @@ loki.source.docker "containers" {
 }
 
 loki.process "ecs" {
-  // Format ECS de Spring Boot : {"@timestamp":..,"log.level":"WARN","log.logger":"SECURITY","message":"..."}
+  // Format ECS de Spring Boot : {"@timestamp":..,"log":{"level":"WARN","logger":"SECURITY"},"message":"..."}
   stage.json {
     expressions = {
       level  = "log.level",

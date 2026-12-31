@@ -65,8 +65,15 @@ uvicorn app.main:app --port 8090
 
 ```bash
 mvn -pl auth-service -am package -DskipTests
-docker build -t dop/auth-service auth-service
+docker build -f auth-service/Dockerfile -t dop/auth-service .
 ```
+
+## Pipeline DevSecOps
+
+Le workflow principal [DOP Platform - DevSecOps Pipeline](.github/workflows/pipeline.yml)
+enchaîne CI, contrôles de sécurité, DAST, SIEM, publication signée et déploiement
+staging conditionnel. Voir [le guide CI/CD](docs/ci-cd.md) pour le paramétrage,
+les preuves de soutenance et les limites du démonstrateur.
 
 ## Conventions de travail
 

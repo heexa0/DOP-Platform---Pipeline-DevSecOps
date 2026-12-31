@@ -5,12 +5,12 @@ groups:
     rules:
       - alert: BruteForceLogin
         expr: |
-          sum(count_over_time({service="auth-service"} |= "SECURITY_EVENT" |= "type=LOGIN_FAILURE" [1m])) > 5
+          sum by (subject) (count_over_time({service="auth-service",logger="SECURITY"} |= "SECURITY_EVENT" |= "type=LOGIN_FAILURE" | regexp `subject=(?P<subject>[0-9a-f]{12})` [2m])) > 5
         labels:
           severity: high
           mitre: T1110 (Brute Force)
         annotations:
-          summary: "Plus de 5 echecs de connexion en 1 minute"
+          summary: "Plus de 5 echecs de connexion pour un meme compte en 2 minutes"
           description: "Possible attaque par force brute sur /auth/login. Verifier le rate limiting de la gateway."
 
       - alert: CredentialStuffing

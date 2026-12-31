@@ -6,3 +6,10 @@
 *.pem
 *.key
 **/.venv/
+
+**/node_modules/
+**/dist/
+reports/
+.env.*
+**/__pycache__/
+.github/

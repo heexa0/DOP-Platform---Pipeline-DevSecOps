@@ -43,7 +43,7 @@ services:
     image: grafana/loki:3.4.2
     container_name: dop-loki
     command: ['-config.file=/etc/loki/loki.yml']
-    user: '0:0'
+    user: '0:0'  # exception de demo: volume local; aucun port publie
     volumes:
       - ./infra/siem/loki/loki.yml:/etc/loki/loki.yml:ro
       - ./infra/siem/loki/rules:/loki/rules:ro

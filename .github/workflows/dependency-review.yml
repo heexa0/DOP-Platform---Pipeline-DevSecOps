@@ -4,8 +4,7 @@ name: DOP Platform - Dependency Review
 # AVANT la fusion (shift-left : on n'attend pas le scan nocturne).
 
 on:
-  pull_request:
-    branches: [main, develop]
+  workflow_call:
 
 permissions:
   contents: read
@@ -15,8 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/dependency-review-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4
         with:
           fail-on-severity: high
           deny-licenses: GPL-3.0-only, AGPL-3.0-only

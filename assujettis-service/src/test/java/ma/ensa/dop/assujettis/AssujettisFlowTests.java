@@ -6,7 +6,7 @@ import ma.ensa.dop.assujettis.repository.ListeImportRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
@@ -98,7 +98,7 @@ class AssujettisFlowTests {
         mvc.perform(multipart("/assujettis/import").file(csv(ENTETE
                 + "AB123456,Alaoui,Sara,sara@test.ma,Chef,Ministère X,2026-03-15\n"
                 + "XX,Benani,Omar,pas-un-email,Directeur,Ministère Y,2025-01-10\n")).with(tutelle()))
-            .andExpect(status().isUnprocessableEntity())
+            .andExpect(status().is(422))
             .andExpect(jsonPath("$.details[0].ligne").value(2));
         mvc.perform(get("/assujettis").with(tutelle())).andExpect(jsonPath("$.length()").value(0));
     }

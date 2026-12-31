@@ -6,7 +6,9 @@ import ma.ensa.dop.auth.Role;
 import ma.ensa.dop.auth.exception.InvalidCredentialsException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.stereotype.Service;
@@ -16,7 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Objects;
 
 @Service
 public class JwtService {
@@ -81,7 +82,12 @@ public class JwtService {
      */
     public JwtDecoder accessTokenDecoder() {
         NimbusJwtDecoder d = baseDecoder();
-        OAuth2TokenValidator<Jwt> noPurpose = new JwtClaimValidator<Object>(PURPOSE, Objects::isNull);
+        // Spring Security 7 rejects missing claims in JwtClaimValidator before the predicate.
+        // Access tokens must NOT carry the purpose reserved for intermediate tokens.
+        OAuth2TokenValidator<Jwt> noPurpose = jwt -> !jwt.getClaims().containsKey(PURPOSE)
+            ? OAuth2TokenValidatorResult.success()
+            : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
+                "Intermediate token cannot be used for resource access", null));
         d.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
             JwtValidators.createDefaultWithIssuer(issuer), noPurpose));
         return d;
