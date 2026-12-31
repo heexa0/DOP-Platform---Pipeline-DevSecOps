@@ -31,11 +31,11 @@ loki.source.docker "containers" {
 }
 
 loki.process "ecs" {
-  // Format ECS de Spring Boot : {"@timestamp":..,"log.level":"WARN","log.logger":"SECURITY","message":"..."}
+  // Format ECS de Spring Boot : {"@timestamp":..,"log":{"level":"WARN","logger":"SECURITY"},"message":"..."}
   stage.json {
     expressions = {
-      level  = "\"log.level\"",
-      logger = "\"log.logger\"",
+      level  = "log.level",
+      logger = "log.logger",
     }
   }
   stage.labels {

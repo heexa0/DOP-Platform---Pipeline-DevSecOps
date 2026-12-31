@@ -21,19 +21,7 @@ for attempt in $(seq 1 15); do
     --data-urlencode "query=$query" > reports/siem/loki-query.json || true
   docker exec dop-gateway curl -fsS --max-time 10 http://alertmanager:9093/api/v2/alerts \
     > reports/siem/alertmanager.json || true
-  if python3 - <<'PY'
-import json
-try:
-    q = json.load(open("reports/siem/loki-query.json"))
-    alerts = json.load(open("reports/siem/alertmanager.json"))
-    count = sum(float(row["value"][1]) for row in q["data"]["result"])
-    detected = any(a["labels"].get("alertname") == "BruteForceLogin" and
-                   a["status"]["state"] == "active" for a in alerts)
-    assert count >= 8 and detected
-except (ValueError, KeyError, TypeError, AssertionError):
-    raise SystemExit(1)
-print(f"SIEM verified: {int(count)} correlated events and active BruteForceLogin alert.")
-PY
+  if python3 scripts/siem-evidence.py reports/siem/loki-query.json reports/siem/alertmanager.json "$subject"
   then
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
       echo '## SIEM: authentication rejection → Alloy → Loki → Alertmanager: PASS' >> "$GITHUB_STEP_SUMMARY"

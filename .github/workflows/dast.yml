@@ -53,12 +53,15 @@ jobs:
         run: bash scripts/runtime-check.sh
 
       - name: End-to-end smoke tests and security checks
+        id: smoke
         run: bash scripts/smoke-test.sh http://localhost:8080
 
       - name: SIEM detection test (local demo only)
         run: bash scripts/siem-test.sh
 
       - name: Passive DAST against the real frontend
+        # Collect independent DAST evidence even if SIEM detection fails.
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         run: bash scripts/zap-baseline.sh
 
       - name: Enforce image gate (even if integration and SIEM passed)
