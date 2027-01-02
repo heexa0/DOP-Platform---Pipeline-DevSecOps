@@ -8,7 +8,7 @@ COPY . .
 RUN npm run build
 
 # Étape 2 : service des fichiers par nginx, sans droits root
-FROM nginx/nginx-unprivileged:1.30.9-alpine3.24-slim
+FROM nginx/nginx-unprivileged:1.31.11-alpine3.24-slim
 USER root
 RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf
